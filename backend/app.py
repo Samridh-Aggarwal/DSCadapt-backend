@@ -286,7 +286,8 @@ def create_app(services=None):
         services.log.record(entry)
         try:
             path = render.render_briefing(sections, req.history, req.audience,
-                                          req.country, req.language)
+                                          req.country, req.language,
+                                          req.length, req.session_id)
         except Exception as err:
             print(f"[BRIEFING] render failed: {err}")
             raise HTTPException(500, "The briefing could not be rendered.")
