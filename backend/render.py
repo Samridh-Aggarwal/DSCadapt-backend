@@ -199,7 +199,7 @@ class BriefingResult:
 class Briefing:
     """Consolidate, then audit. The audit is the point."""
 
-    def __init__(self, chat, model="mistral-small-latest"):
+    def __init__(self, chat, model="mistral-medium-latest"):
         self.chat = chat
         self.model = model
 
