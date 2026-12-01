@@ -45,7 +45,7 @@ MIN_PARAGRAPH = 40
 EVIDENCE_PER_MEASURE = 3
 EVIDENCE_CHARS = 2500
 SCOPE_MODEL = "ministral-8b-latest"
-REVIEW_MODEL = "mistral-small-latest"
+REVIEW_MODEL = "mistral-medium-latest"
 
 # What "relevant to this measure" means when picking which of its chunks to
 # show the model. A fixed probe rather than the document's own words, so the
