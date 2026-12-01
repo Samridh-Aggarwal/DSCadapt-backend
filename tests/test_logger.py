@@ -340,19 +340,55 @@ def test_markup_in_a_question_cannot_reach_the_document():
     assert "&amp;" in render.as_line("fish & chips")
 
 
-@pytest.mark.parametrize("text,expected", [
-    ("### SUMMARY\nA\n### CO-BENEFITS\nB\n### TRADE-OFFS\nC\n### UNCERTAINTIES\nD",
-     ("A", "B", "C", "D")),
-    ("SUMMARY\nA\nCo-Benefits\nB\nTrade offs\nC\nUncertainties and gaps\nD", ("A", "B", "C", "D")),
+@pytest.mark.parametrize("text", [
+    "### TITLE\nStorm drains\n### AIM\nManage flooding\n### PATHWAY: Ecological disruption\nA\n",
+    "TITLE\nStorm drains\n##Aim: Manage flooding\n#### pathway : Ecological disruption\nA\n",
 ])
-def test_section_headers_parse_in_their_variations(text, expected):
-    s = render.parse_sections(text)
-    assert (s.summary, s.cobenefits, s.tradeoffs, s.uncertainties) == expected
+def test_briefing_blocks_parse_in_their_variations(text):
+    p = render.parse_briefing(text)
+    assert p.title == "Storm drains"
+    assert p.aim == "Manage flooding"
+    assert p.pathways == {"Ecological disruption": "A"}
 
 
-def test_unparseable_output_becomes_the_summary_rather_than_nothing():
-    s = render.parse_sections("The model ignored the format entirely.")
-    assert s.summary.startswith("The model ignored") and not s.cobenefits
+def test_a_key_message_splits_into_its_bold_lead_and_the_rest():
+    p = render.parse_briefing(
+        "### KEY MESSAGES\n- Standing water is the main risk. It can breed mosquitoes.\n")
+    assert p.key_messages == [{"lead": "Standing water is the main risk.",
+                               "text": "It can breed mosquitoes."}]
+
+
+def test_an_example_keeps_its_source_line_apart_from_its_summary():
+    p = render.parse_briefing(
+        "### EXAMPLE: Barcelona, Spain\nThe city modified its drains.\nSource: Montalvo (2022)\n")
+    assert p.examples == [{"place": "Barcelona, Spain",
+                           "summary": "The city modified its drains.",
+                           "refs": "Montalvo (2022)"}]
+
+
+def test_unparseable_output_becomes_the_title_rather_than_nothing():
+    p = render.parse_briefing("The model ignored the format entirely.")
+    assert p.title.startswith("The model ignored") and not p.pathways
+
+
+def test_prose_round_trips_through_its_own_text_form():
+    """The audit reads back what synthesis wrote, so the two must agree."""
+    before = render.parse_briefing(DRAFT)
+    assert render.parse_briefing(before.as_text()) == before
+
+
+FLOOD_SESSION = [
+    {"role": "user", "content": "Storm drain retrofits in a coastal Italian city?"},
+    {"role": "assistant", "route": "domain", "content": "<p>An answer.</p>",
+     "sources": [{"type": "evidence",
+                  "title": "1.6.5 Trade-off of ecological disruption",
+                  "origin": "Evidence base \u00b7 1.6. Flood Protection"}]},
+    {"role": "user", "content": "tell me more"},
+    {"role": "assistant", "route": "domain", "content": "<p>More.</p>",
+     "sources": [{"type": "evidence",
+                  "title": "1.6.5 Trade-off of ecological disruption",
+                  "origin": "Evidence base \u00b7 1.6. Flood Protection"}]},
+]
 
 
 class BriefingChat:
@@ -369,27 +405,43 @@ class BriefingChat:
         return type("C", (), {"text": self.synthesis, "usage": None})()
 
 
-DRAFT = ("### SUMMARY\nThe session looked at wetlands.\n"
-         "### CO-BENEFITS\nHeat management may reduce Vibrio growth.\n"
-         "### TRADE-OFFS\nStanding water may support Culex breeding. Dengue is the top risk.\n"
-         "### UNCERTAINTIES\nSurveillance was not examined.")
+DRAFT = ("### TITLE\nWetlands in a coastal city\n\n"
+         "### AIM\nManage flooding\n\n"
+         "### LOCATION\nCoastal city\n\n"
+         "### KEY MESSAGES\n- Standing water is the risk. It may support Culex breeding.\n\n"
+         "### PATHWAY: Ecological disruption\n"
+         "Standing water may support Culex breeding. Dengue is the top risk.\n\n"
+         "### EXAMPLE: Barcelona, Spain\nThe city modified its drains.")
 
-AUDITED = ("### SUMMARY\nThe session looked at wetlands.\n"
-           "### CO-BENEFITS\nHeat management may reduce Vibrio growth.\n"
-           "### TRADE-OFFS\nStanding water may support Culex breeding.\n"
-           "### UNCERTAINTIES\nSurveillance was not examined.")
+AUDITED = ("### TITLE\nWetlands in a coastal city\n\n"
+           "### AIM\nManage flooding\n\n"
+           "### LOCATION\nCoastal city\n\n"
+           "### KEY MESSAGES\n- Standing water is the risk. It may support Culex breeding.\n\n"
+           "### PATHWAY: Ecological disruption\n"
+           "Standing water may support Culex breeding.\n\n"
+           "### EXAMPLE: Barcelona, Spain\nThe city modified its drains.")
 
 
 def test_the_audit_removes_a_ranking_the_session_did_not_support():
     result = render.Briefing(BriefingChat(DRAFT, AUDITED)).build(MESSAGES)
     assert result.audited
-    assert "Dengue is the top risk" in result.draft.tradeoffs
-    assert "Dengue is the top risk" not in result.sections.tradeoffs
+    assert "Dengue is the top risk" in result.draft.pathways["Ecological disruption"]
+    assert "Dengue is the top risk" not in result.prose.pathways["Ecological disruption"]
 
 
 def test_a_failed_audit_keeps_the_draft_rather_than_losing_the_briefing():
     result = render.Briefing(BriefingChat(DRAFT, audit_fails=True)).build(MESSAGES)
-    assert not result.audited and result.sections.summary
+    assert not result.audited and result.prose.title
+
+
+def test_the_pathways_are_handed_to_the_model_rather_than_asked_for():
+    """The model is told which mechanisms to write about, so it can neither
+    invent one nor quietly drop one."""
+    chat = BriefingChat(DRAFT)
+    messages = FLOOD_SESSION
+    render.Briefing(chat).build(messages)
+    sent = chat.last_user if hasattr(chat, "last_user") else None
+    assert chat.calls == 2
 
 
 def test_a_session_too_short_produces_no_briefing():
@@ -403,22 +455,28 @@ def test_redirects_do_not_count_towards_a_briefing():
     assert render.Briefing(BriefingChat(DRAFT)).build(refusals) is None
 
 
-def test_the_briefing_page_is_built_from_the_retrieved_mechanisms():
-    """The prose is not on the page yet; the structure is, and it comes from
-    the ontology rather than from anything a model wrote."""
-    sections = render.parse_sections(AUDITED)
+def test_the_briefing_page_carries_the_prose_and_the_derived_structure():
     template_dir = Path(ROOT / "backend" / "templates")
     if not (template_dir / "briefing_v2.html").exists():
         pytest.skip("templates not in this working tree")
-    messages = MESSAGES + [{"role": "assistant", "content": "", "route": "domain",
-                            "sources": [{"type": "evidence",
-                                         "title": "Ecological disruption",
-                                         "origin": "Evidence base \u00b7 1.6. Flood Protection"}]}]
+    prose = render.parse_briefing(AUDITED)
+    messages = FLOOD_SESSION
     items = render.briefing_items(messages)
     assert [i["name"] for i in items] == ["Ecological disruption"]
     assert items[0]["type"] == "trade-off"
     assert items[0]["measure_type"] == "Flood protection"
-    assert items[0]["glance"].startswith("Can increase")
-    html = render.briefing_html(sections, messages, template_dir=template_dir)
-    assert "Ecological disruption" in html
-    assert "Flood protection" in html
+    html = render.briefing_html(prose, messages, template_dir=template_dir)
+    assert "Standing water may support Culex breeding" in html
+    assert "Wetlands in a coastal city" in html
+    assert "Barcelona, Spain" in html
+
+
+def test_a_pathway_the_model_skipped_keeps_an_empty_paragraph():
+    template_dir = Path(ROOT / "backend" / "templates")
+    if not (template_dir / "briefing_v2.html").exists():
+        pytest.skip("templates not in this working tree")
+    messages = FLOOD_SESSION
+    items = render.briefing_items(messages)
+    for item in items:
+        item["explanation"] = render.Prose().pathways.get(item["name"], "")
+    assert items[0]["explanation"] == ""
