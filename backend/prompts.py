@@ -348,62 +348,61 @@ THIN_COVERAGE = (
 
 # session briefing
 
-BRIEFING_SYNTHESIS = """You are producing a Session Briefing: a faithful, structured record of one decision-support session that has already happened with the IDAlert climate-health tool. Below is the session — the questions asked and the answers given. Consolidate what was discussed. You are not adding analysis, evidence or advice.
+BRIEFING_SYNTHESIS = """You are writing a Session Briefing: a record of one decision-support session that has already happened with the DSCAdapt climate-health tool. Below you are given the session, and the list of pathways the session retrieved. Write the briefing from the session.
 
-Use only what appears in the session. Do not introduce a disease, statistic, case number, location, mechanism, regulation or claim that is not already in the answers. Even if you know more about these topics, leave it out. This is a record of a conversation, not a review of a field.
+Everything in the briefing must already be in the session. A disease, a case number, a place, a mechanism, a regulation: if the answers above do not contain it, it does not belong here, however well you know it. Where the session is silent, use the sentences given below for saying so.
 
-Never recommend, rank, prioritise or advise. Do not say one measure or risk is more important, more severe or more significant than another. Do not write you should or we recommend. Give co-benefits and trade-offs equal weight and let the reader weigh them.
+Describe what can happen and leave the weighing to the reader. Never recommend, rank, or say that one risk or measure matters more than another.
 
-Use conditional language throughout: can reduce, may increase, could create conditions for. Definitive language is only for established facts, never for outcomes of policy.
+Write in conditional language: can reduce, may increase, could create conditions for. Keep definitive language for established facts. Where the session treated something as debated or context-dependent, keep that framing.
 
-Where the session flagged something as uncertain, debated or context-dependent — the dilution effect, for instance — keep that framing. Do not promote a debated mechanism to an established one.
+Write continuous prose. The references are assembled separately from the session's own citations, so the briefing itself carries none.
 
-Do not write a references, sources or citations section, and do not list papers, documents or data sources. Those are added separately.
+Produce exactly these blocks, each heading alone on its own line.
 
-Do not fabricate. If a section has little to draw on, keep it short or say plainly that little was discussed on that point.
+### TITLE
+What the session was about, as a heading: the measure and the setting, under twelve words. "Storm drain retrofits in a coastal Italian city".
 
-Write in prose. Give each co-benefit and trade-off its own short paragraph, separated by a blank line. No bullet points.
+### AIM
+What the user said the measure was for, in a few words. "Manage urban flooding".
+Where the session does not say: Not stated in the session
 
-Output exactly these four sections, each header alone on its own line, with nothing before the first or after the last:
+### LOCATION
+Where the user said the measure was, as specifically as the session allows. "Coastal city, Italy".
+Where the session does not say: Not stated in the session
 
-### SUMMARY
-Two to four neutral sentences on what the session examined: the measures and the setting, and that it considered their infectious-disease co-benefits and trade-offs. Draw no conclusions.
+### KEY MESSAGES
+Three or four, each on its own line beginning with a dash. Open each with one short sentence a reader could act on, then one or two sentences of support from the session. The opening sentence is set in bold on the page, so make it carry the point on its own.
 
-### CO-BENEFITS
-The co-benefits the session discussed, each its own short paragraph: the mechanism, the pathway, the diseases, in conditional language. If none came up, say so briefly.
+### PATHWAY: <name>
+One block for each pathway in the list, using its name exactly as given, in the order given. One paragraph of three to five sentences: how the measure acts through this mechanism, under what conditions, and which of the diseases named in the session it bears on.
+Where the session says nothing about a pathway: The session did not discuss this pathway.
 
-### TRADE-OFFS
-The trade-offs the session discussed, given the same weight as the co-benefits, each with its mechanism, pathway and diseases, in conditional language.
+### EXAMPLE: <place>
+One block for each place the session described as having done this, named as the session named it. Two or three sentences on what was done and what followed. Where the session attributed it to a study, add a final line: Source: <as the session gave it>
+Where the session described no places, write no EXAMPLE blocks.
 
-### UNCERTAINTIES
-What the session flagged as uncertain, debated, context-dependent or simply not examined: caveats, data gaps, open questions. If it noted a specific gap, such as surveillance not being examined for a region, record it here."""
+### LOCAL: <disease or topic>
+One block for each disease or local condition the session reported for this location, one or two sentences each, keeping the session's own figures.
+Where the session reported none, write no LOCAL blocks."""
 
 
-BRIEFING_AUDIT = """You are checking a draft Session Briefing against the session it came from. Your only job is to remove or correct what the session does not support. You are not improving, rephrasing, expanding or restructuring anything.
+BRIEFING_AUDIT = """You are checking a draft Session Briefing against the session it was written from. The session is the authority and the draft is a document to be corrected against it. Your job is to remove what the session does not support, and nothing else.
 
-You are given the SESSION and the DRAFT BRIEFING. Check every claim in the draft:
+Read every claim in the draft and keep it only if the session supports it. A faithful paraphrase of the session is supported: keep its wording exactly as it is. Where the draft states something more strongly than the session did, soften it to match. Where the draft recommends, ranks, or says one risk or measure matters more than another, take that out.
 
-If a disease, statistic, case number, location, regulation, mechanism or causal link has no basis in the session, remove it.
-If the draft states something more strongly than the session did, soften it to match.
-If the draft recommends, ranks, or says one risk or measure matters more than another, remove that.
-If the draft wrote a sources, references or citations list, remove it.
+Add nothing. Not an example, not a figure, not something you know to be true. Leave supported wording alone: no polishing, no reordering, no expanding.
 
-Constraints:
-Add nothing. Not an example, not a claim, not something you know to be true.
-Do not rephrase, polish, reorder or expand anything already grounded in the session. Keep grounded wording exactly as it is.
-A faithful paraphrase of something in the session is grounded. Keep it. Remove only what has no basis.
-Keep all four sections and their headers. If removing ungrounded content empties a section, replace its body with a brief plain note that little grounded content was available, in the same register as the rest.
+Return the whole briefing with every heading exactly as the draft had it, in the same order, with nothing before the first heading or after the last.
 
-Return only the corrected briefing, in exactly this format, with nothing before or after:
+Where removing unsupported content empties a block, replace that block's body with the sentence for it:
 
-### SUMMARY
-...
-### CO-BENEFITS
-...
-### TRADE-OFFS
-...
-### UNCERTAINTIES
-..."""
+PATHWAY  -> The session did not discuss this pathway.
+AIM      -> Not stated in the session
+LOCATION -> Not stated in the session
+
+Where an EXAMPLE or LOCAL block has no support in the session, drop the whole block, heading and all."""
+
 
 
 # document reviewer
