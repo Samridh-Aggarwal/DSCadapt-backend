@@ -267,12 +267,11 @@ def create_app(services=None):
         if result is None:
             raise HTTPException(400, "Not enough substantive conversation to generate a briefing.")
 
-        sections = result.sections
+        prose = result.prose
         target = translate.code_for(req.language)
         if target:
-            for field in ("summary", "cobenefits", "tradeoffs", "uncertainties"):
-                setattr(sections, field,
-                        services.translator.from_english(getattr(sections, field), target))
+            prose = prose.translated(
+                lambda text: services.translator.from_english(text, target))
 
         # The draft matters more than the final text: the difference between
         # them is what the audit removed, which is the only way to tell whether
@@ -282,10 +281,10 @@ def create_app(services=None):
                  "questions": len([m for m in req.history if m.get("role") == "user"])}
         if services.settings.log_text:
             entry["draft"] = result.draft.as_text()
-            entry["final"] = result.sections.as_text()
+            entry["final"] = result.prose.as_text()
         services.log.record(entry)
         try:
-            path = render.render_briefing(sections, req.history, req.audience,
+            path = render.render_briefing(prose, req.history, req.audience,
                                           req.country, req.language,
                                           req.length, req.session_id)
         except Exception as err:
