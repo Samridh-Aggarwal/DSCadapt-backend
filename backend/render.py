@@ -37,9 +37,16 @@ CONTACT_EMAIL = "[CONTACT EMAIL]"
 SUBSTANTIVE_ROUTES = ("domain", "both", "web")
 MIN_TURNS_FOR_BRIEFING = 2
 
-SECTION_HEADER = re.compile(
-    r"(?im)^[ \t]*#{0,4}[ \t]*(SUMMARY|CO[ \t\-]?BENEFITS?|TRADE[ \t\-]?OFFS?|"
-    r"UNCERTAINT(?:Y|IES)(?:[ \t]+AND[ \t]+GAPS)?)\b[^\n]*\n")
+# The model writes the briefing as named blocks rather than JSON. A schema
+# would have to be filled before the sentence is thought through, and the
+# measured cost of that lands on exactly this kind of writing. Headings cost
+# nothing and this pattern is already proven by the parser it replaces.
+BRIEFING_BLOCK = re.compile(
+    r"(?im)^[ \t]*#{0,4}[ \t]*(TITLE|AIM|LOCATION|KEY[ \t]+MESSAGES|"
+    r"PATHWAY|EXAMPLE|LOCAL)[ \t]*:?[ \t]*([^\n]*)\n")
+EXAMPLE_SOURCE = re.compile(r"(?im)^[ \t]*(?:source|refs?)[ \t]*:[ \t]*(.+)$")
+NOT_STATED = "Not stated in the session"
+NOT_DISCUSSED = "The session did not discuss this pathway."
 
 SOURCE_GROUPS = [("evidence", "Evidence base and IDAlert publications"),
                  ("ecdc", "Surveillance data (ECDC)"),
@@ -47,20 +54,61 @@ SOURCE_GROUPS = [("evidence", "Evidence base and IDAlert publications"),
 
 
 @dataclass
-class Sections:
-    summary: str = ""
-    cobenefits: str = ""
-    tradeoffs: str = ""
-    uncertainties: str = ""
+class Prose:
+    """Everything on the briefing that a model wrote.
+
+    Keyed by pathway rather than gathered into one co-benefits blob, because
+    the page sets each pathway's paragraph under its own row, and because a
+    paragraph tied to a named mechanism is a far tighter thing to audit than
+    a section tied to a heading.
+    """
+    title: str = ""
+    aim: str = ""
+    location: str = ""
+    key_messages: list = field(default_factory=list)
+    pathways: dict = field(default_factory=dict)
+    examples: list = field(default_factory=list)
+    local: list = field(default_factory=list)
 
     def empty(self):
-        return not any((self.summary, self.cobenefits, self.tradeoffs, self.uncertainties))
+        return not any((self.title, self.key_messages, self.pathways,
+                        self.examples, self.local))
 
     def as_text(self):
-        return (f"### SUMMARY\n{self.summary}\n\n"
-                f"### CO-BENEFITS\n{self.cobenefits}\n\n"
-                f"### TRADE-OFFS\n{self.tradeoffs}\n\n"
-                f"### UNCERTAINTIES\n{self.uncertainties}")
+        """Back to the block format, for the audit to read and the log to keep."""
+        out = [f"### TITLE\n{self.title}", f"### AIM\n{self.aim}",
+               f"### LOCATION\n{self.location}"]
+        if self.key_messages:
+            out.append("### KEY MESSAGES\n" + "\n".join(
+                f"- {m['lead']} {m['text']}".strip() for m in self.key_messages))
+        for name, body in self.pathways.items():
+            out.append(f"### PATHWAY: {name}\n{body}")
+        for example in self.examples:
+            body = example["summary"]
+            if example.get("refs"):
+                body += f"\nSource: {example['refs']}"
+            out.append(f"### EXAMPLE: {example['place']}\n{body}")
+        for row in self.local:
+            out.append(f"### LOCAL: {row['topic']}\n{row['text']}")
+        return "\n\n".join(out)
+
+    def translated(self, render_in):
+        """A copy with every sentence the model wrote put through render_in.
+
+        The headings, the pathway names and the disease names are not here:
+        they are fixed vocabulary and are translated once, in labels.py and
+        the ontology, rather than paid for on every download.
+        """
+        return Prose(
+            title=render_in(self.title), aim=render_in(self.aim),
+            location=render_in(self.location),
+            key_messages=[{"lead": render_in(m["lead"]), "text": render_in(m["text"])}
+                          for m in self.key_messages],
+            pathways={name: render_in(body) for name, body in self.pathways.items()},
+            examples=[{"place": e["place"], "summary": render_in(e["summary"]),
+                       "refs": e.get("refs", "")} for e in self.examples],
+            local=[{"topic": r["topic"], "text": render_in(r["text"])}
+                   for r in self.local])
 
 
 # --- escaping ----------------------------------------------------------------
@@ -167,55 +215,99 @@ def session_text(messages):
 
 # --- briefing synthesis ------------------------------------------------------
 
-def parse_sections(text):
-    text = text.replace("**", "").replace("*", "")
-    matches = list(SECTION_HEADER.finditer(text))
-    if not matches:
-        return Sections(summary=text.strip())
+def parse_briefing(text):
+    """The model's blocks into a Prose.
 
-    out = Sections()
-    for i, match in enumerate(matches):
-        key = re.sub(r"[ \t\-]", "", match.group(1).upper())
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        body = text[match.end():end].strip()
-        if key.startswith("SUMMARY"):
-            out.summary = body
-        elif key.startswith("COBENEFIT"):
-            out.cobenefits = body
-        elif key.startswith("TRADEOFF"):
-            out.tradeoffs = body
-        elif key.startswith("UNCERTAINT"):
-            out.uncertainties = body
-    return out if not out.empty() else Sections(summary=text.strip())
+    Tolerant on purpose: the heading may carry any number of hashes, any
+    capitalisation, a colon or none, and its value may sit on the heading line
+    or the line below. An output with no headings at all becomes the title, so
+    a run that ignored the format still leaves something on the page.
+    """
+    text = (text or "").replace("**", "")
+    marks = list(BRIEFING_BLOCK.finditer(text))
+    if not marks:
+        return Prose(title=text.strip())
+
+    out = Prose()
+    for i, mark in enumerate(marks):
+        kind = re.sub(r"\s+", " ", mark.group(1).upper())
+        name = mark.group(2).strip()
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        body = text[mark.end():end].strip()
+        if kind == "TITLE":
+            out.title = body or name
+        elif kind == "AIM":
+            out.aim = body or name
+        elif kind == "LOCATION":
+            out.location = body or name
+        elif kind == "KEY MESSAGES":
+            for line in body.splitlines():
+                line = re.sub(r"^\s*[-\u2022*]\s*", "", line).strip()
+                if not line:
+                    continue
+                parts = re.split(r"(?<=\.)\s+", line, maxsplit=1)
+                out.key_messages.append({"lead": parts[0].strip(),
+                                         "text": parts[1].strip() if len(parts) > 1 else ""})
+        elif kind == "PATHWAY" and name:
+            out.pathways[name] = body
+        elif kind == "EXAMPLE" and name:
+            refs = ""
+            found = EXAMPLE_SOURCE.search(body)
+            if found:
+                refs = found.group(1).strip()
+                body = body[:found.start()].strip()
+            out.examples.append({"place": name, "summary": body, "refs": refs})
+        elif kind == "LOCAL" and name:
+            out.local.append({"topic": name, "text": body})
+    return out if not out.empty() else Prose(title=text.strip())
 
 
 @dataclass
 class BriefingResult:
-    sections: Sections = field(default_factory=Sections)
-    draft: Sections = field(default_factory=Sections)
+    prose: Prose = field(default_factory=Prose)
+    draft: Prose = field(default_factory=Prose)
     audited: bool = False
     turns: int = 0
 
 
 class Briefing:
-    """Consolidate, then audit. The audit is the point."""
+    """Write, then audit. The audit is the point."""
 
     def __init__(self, chat, model="mistral-medium-latest"):
         self.chat = chat
         self.model = model
 
-    def synthesise(self, session):
+    def synthesise(self, session, items):
+        """One call for the whole briefing.
+
+        The pathways are handed over rather than asked for: the retrieval and
+        the ontology already settled which ones belong, so the model cannot
+        invent one or quietly drop one, and each paragraph it writes is tied
+        to a row that already exists on the page. They are written together in
+        one call so the paragraphs can differ from each other.
+        """
+        listing = "\n".join(
+            f"- {item['name']} ({item['type']})"
+            + (f", diseases named in the session: {', '.join(item['diseases'])}"
+               if item["diseases"] else "")
+            for item in items) or "- none"
         completion = self.chat(
             model=self.model,
             messages=[{"role": "system", "content": prompts.BRIEFING_SYNTHESIS},
                       {"role": "user",
-                       "content": f"Here is the full session to consolidate into the "
-                                  f"briefing.\n\n{session}"}],
-            temperature=0.2, max_tokens=2000)
-        return parse_sections(completion.text)
+                       "content": f"SESSION:\n\n{session}\n\n---\n\n"
+                                  f"PATHWAYS RETRIEVED, write one block for each:"
+                                  f"\n{listing}"}],
+            temperature=0.2, max_tokens=3000)
+        return parse_briefing(completion.text)
 
-    def audit(self, sections, session):
+    def audit(self, prose, session):
         """Second pass. Removes what the session does not support, nothing else.
+
+        The draft is handed over as a document to check against the session,
+        not as the model's own last turn. A model catches far more in content
+        it reads as someone else's, and that framing is the whole reason this
+        pass earns its cost.
 
         Returns the draft unchanged if it fails: an unaudited briefing is worse
         than an audited one, and no briefing at all is worse than both.
@@ -226,13 +318,13 @@ class Briefing:
                 messages=[{"role": "system", "content": prompts.BRIEFING_AUDIT},
                           {"role": "user",
                            "content": f"SESSION:\n\n{session}\n\n---\n\nDRAFT BRIEFING:"
-                                      f"\n\n{sections.as_text()}"}],
-                temperature=0.1, max_tokens=2000)
+                                      f"\n\n{prose.as_text()}"}],
+                temperature=0.1, max_tokens=3000)
         except Exception as err:
             print(f"[BRIEFING] audit failed, keeping the unaudited draft: {err}")
-            return sections, False
-        audited = parse_sections(completion.text)
-        return (audited, True) if not audited.empty() else (sections, False)
+            return prose, False
+        audited = parse_briefing(completion.text)
+        return (audited, True) if not audited.empty() else (prose, False)
 
     def build(self, messages):
         substantive = [m for m in messages
@@ -241,9 +333,9 @@ class Briefing:
             return None
 
         session = session_text(messages)
-        draft = self.synthesise(session)
-        sections, audited = self.audit(draft, session)
-        return BriefingResult(sections=sections, draft=draft, audited=audited,
+        draft = self.synthesise(session, briefing_items(messages))
+        prose, audited = self.audit(draft, session)
+        return BriefingResult(prose=prose, draft=draft, audited=audited,
                               turns=len(substantive))
 
 
@@ -626,6 +718,25 @@ def briefing_references(messages):
     return rows
 
 
+def briefing_measure(messages):
+    """The measure this briefing is about.
+
+    A session pulls the same mechanism out of several measures' documents, so
+    the briefing has to settle on one: the page has a single Measure field and
+    a title to fill. The one cited most often is the session's subject, and
+    ties fall to whichever came back first.
+    """
+    counts = {}
+    for message in messages:
+        for source in message.get("sources") or []:
+            if source.get("type") != "evidence":
+                continue
+            measure = _measure_of(source)
+            if measure:
+                counts[measure] = counts.get(measure, 0) + 1
+    return max(counts, key=counts.get) if counts else ""
+
+
 def briefing_items(messages):
     """The co-benefits and trade-offs this session actually retrieved.
 
@@ -636,6 +747,11 @@ def briefing_items(messages):
     disease categories it reaches. A chunk whose heading is not a mechanism at
     all, a case study or a section of the scoping review, is passed over.
 
+    Every row carries the session's measure, not the document the chunk was
+    filed under, and a mechanism the ontology does not tie to that measure is
+    left out. The page has one Measure field, so a briefing about storm drains
+    reads as one subject rather than as five documents.
+
     The diseases column is the ontology's diseases for the row's categories,
     narrowed to the ones the session actually names. ecdc.scan_text does the
     naming, so the briefing and the surveillance block agree about what counts
@@ -644,6 +760,8 @@ def briefing_items(messages):
     category's full list.
     """
     named = ecdc.scan_text(session_text(messages))
+    measure = briefing_measure(messages)
+    belongs = set(ontology.mechanisms_for(measure)) if measure else None
     seen, rows = set(), []
     for message in messages:
         for source in message.get("sources") or []:
@@ -651,12 +769,12 @@ def briefing_items(messages):
                 continue
             name = MECHANISM_BY_KEY.get(_mechanism_key(source.get("title")))
             kind = ontology.MECHANISM_TYPE.get(name) if name else None
-            if not kind or name in seen:
+            if not kind or name in seen or (belongs is not None and name not in belongs):
                 continue
             seen.add(name)
             groups = ontology.MECHANISM_GROUPS.get(name, [])
             rows.append({"type": kind, "name": name,
-                         "measure_type": _measure_of(source),
+                         "measure_type": measure or _measure_of(source),
                          "glance": _glance(kind, [g for g, _ in groups]),
                          "disease_groups": [{"name": g, "sub": sub} for g, sub in groups],
                          "diseases": _named_diseases(groups, named),
@@ -683,20 +801,24 @@ def briefing_entries(messages):
     return rows
 
 
-def briefing_html(sections, messages, audience="Policymaker", country="All Europe",
+def briefing_html(prose, messages, audience="Policymaker", country="All Europe",
                   language="English", length="Standard", session_id="",
                   template_dir=TEMPLATE_DIR):
     """The briefing page.
 
-    The prose the model wrote is not on it yet. Everything structural is:
-    which mechanisms the session retrieved, whether each is a co-benefit or a
-    trade-off, the measure it belongs to and the disease categories it
-    reaches, all from the ontology. The explanation under each one is the
-    piece still to come, and an empty string is a visible gap rather than a
-    wrong sentence.
+    Two sources meet here. The structure is derived: which pathways the
+    session retrieved, whether each is a co-benefit or a trade-off, the
+    measure, the disease categories, the diseases the session named, the
+    references the answers cited. The prose is written: the paragraph under
+    each pathway, the key messages, the examples, the local context. A
+    pathway the model wrote nothing for keeps an empty paragraph rather than
+    borrowing one from elsewhere.
     """
+    prose = prose or Prose()
     items = briefing_items(messages)
-    measures = [i["measure_type"] for i in items if i["measure_type"]]
+    for item in items:
+        item["explanation"] = prose.pathways.get(item["name"], "")
+    measure = briefing_measure(messages)
     now = datetime.now()
     return _env(template_dir).get_template("briefing_v2.html").render(
         lang=_lang_code(language),
@@ -706,18 +828,19 @@ def briefing_html(sections, messages, audience="Policymaker", country="All Europ
         session_ref=session_id or session_ref(messages),
         contact=CONTACT_EMAIL,
         logos=logos.LOGOS,
-        title=measures[0] if measures else "Session briefing",
-        context={"measure": measures[0] if measures else "",
-                 "aim": "", "location": country},
-        key_messages=[],
+        title=prose.title or measure or "Session briefing",
+        context={"measure": measure, "aim": prose.aim,
+                 "location": prose.location or country},
+        key_messages=prose.key_messages,
         items=items,
-        examples=[],
-        local_context=[],
+        examples=prose.examples,
+        local_context=prose.local,
         references=briefing_references(messages),
         evidence_entries=briefing_entries(messages),
         also_retrieved="",
         L=labels.briefing(language),
     )
+
 
 def render_transcript(history, audience="Policymaker", country="All Europe",
                       language="English", length="Standard", session_id="",
@@ -726,9 +849,9 @@ def render_transcript(history, audience="Policymaker", country="All Europe",
                            session_id, template_dir)
     return _write_pdf(html, "idalert_transcript", template_dir, band_to_foot=True) if html else None
 
-def render_briefing(sections, messages, audience="Policymaker", country="All Europe",
+def render_briefing(prose, messages, audience="Policymaker", country="All Europe",
                     language="English", length="Standard", session_id="",
                     template_dir=TEMPLATE_DIR):
-    html = briefing_html(sections, messages, audience, country, language, length,
+    html = briefing_html(prose, messages, audience, country, language, length,
                          session_id, template_dir)
     return _write_pdf(html, "idalert_briefing", template_dir, band_to_foot=True)
