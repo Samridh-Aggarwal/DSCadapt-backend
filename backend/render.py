@@ -22,6 +22,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
 
+import ecdc
 import labels
 import logos
 import ontology
@@ -589,6 +590,42 @@ def _glance(kind, groups):
     return f"{verb} {joined} disease risk"
 
 
+def _named_diseases(groups, named):
+    """The row's diseases, in the order the categories give them, once each.
+
+    A disease can sit under more than one category: hepatitis A is both
+    water-borne and food-borne, so a row reaching both would otherwise print
+    it twice.
+    """
+    out = []
+    for group, sub in groups:
+        for disease in ontology.CATEGORY_DISEASES.get(sub or group, []):
+            if disease in named and disease not in out:
+                out.append(disease)
+    return out
+
+
+def briefing_references(messages):
+    """The reference lists the answers closed with, each cited once.
+
+    The session already carries them: every answer ends in a References block
+    that split_references pulls off for the transcript. Reusing it here means
+    the briefing cites what the session cited, rather than a second list
+    assembled some other way that could disagree with it.
+    """
+    seen, rows = [], []
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        _, items = split_references(message.get("content", ""))
+        for item in items:
+            key = re.sub(r"[^a-z0-9]", "", re.sub(r"<[^>]+>", "", item).lower())
+            if key and key not in seen:
+                seen.append(key)
+                rows.append(item)
+    return rows
+
+
 def briefing_items(messages):
     """The co-benefits and trade-offs this session actually retrieved.
 
@@ -599,10 +636,14 @@ def briefing_items(messages):
     disease categories it reaches. A chunk whose heading is not a mechanism at
     all, a case study or a section of the scoping review, is passed over.
 
-    diseases is left empty on purpose. The template prints "None named in the
-    session" for an empty list, which is true, where listing the ontology's
-    diseases for the category would claim the session discussed them.
+    The diseases column is the ontology's diseases for the row's categories,
+    narrowed to the ones the session actually names. ecdc.scan_text does the
+    naming, so the briefing and the surveillance block agree about what counts
+    as a mention, and a row the session named no disease for keeps the
+    template's "None named in the session" rather than borrowing the
+    category's full list.
     """
+    named = ecdc.scan_text(session_text(messages))
     seen, rows = set(), []
     for message in messages:
         for source in message.get("sources") or []:
@@ -618,7 +659,8 @@ def briefing_items(messages):
                          "measure_type": _measure_of(source),
                          "glance": _glance(kind, [g for g, _ in groups]),
                          "disease_groups": [{"name": g, "sub": sub} for g, sub in groups],
-                         "diseases": [], "explanation": ""})
+                         "diseases": _named_diseases(groups, named),
+                         "explanation": ""})
     return rows
 
 
@@ -671,7 +713,7 @@ def briefing_html(sections, messages, audience="Policymaker", country="All Europ
         items=items,
         examples=[],
         local_context=[],
-        references=[],
+        references=briefing_references(messages),
         evidence_entries=briefing_entries(messages),
         also_retrieved="",
         L=labels.briefing(language),
