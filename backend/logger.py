@@ -320,8 +320,8 @@ def error_record(message, stage, err, session="", turn=1, **settings):
 
 def _model_for(stage):
     return {"router": "ministral-8b-latest", "embedding": "mistral-embed",
-            "generation": "mistral-small-latest", "web_search": "mistral-medium-latest",
-            "eval_scope": "ministral-8b-latest", "review": "mistral-small-latest",
+            "generation": "mistral-medium-latest", "web_search": "mistral-medium-latest",
+            "eval_scope": "ministral-8b-latest", "review": "mistral-medium-latest",
             }.get(stage, stage)
 
 
