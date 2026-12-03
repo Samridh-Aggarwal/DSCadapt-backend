@@ -25,7 +25,9 @@ question, the retrieved sections, the answer and the settings is a golden-set
 entry that someone already wrote for you.
 """
 
+import csv
 import hashlib
+import io
 import json
 import os
 import queue
@@ -65,6 +67,54 @@ def code_version():
 def prompt_fingerprint(text):
     """Twelve characters of the prompt. Editing it moves the number."""
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+
+
+# One flat row per record, so every trace in the dataset can be found by the
+# thing a person actually has: the session reference printed on their PDF.
+# The records themselves have four different shapes — ask, briefing, review,
+# error — which is why the Hub cannot build one table from them and why a
+# session had to be hunted for by date. These columns are the same for every
+# kind, so the table builds.
+INDEX_COLUMNS = ("file", "line", "ts", "kind", "session", "turn", "boot", "version",
+                 "route", "country", "language", "message", "violations", "error")
+
+
+def index_row(record, repo_path, line):
+    """One record flattened to the index columns.
+
+    The message is kept whole rather than truncated: recognising a session
+    from its opening question is most of what this file is for, and a cut-off
+    question is often cut off exactly where it got interesting.
+    """
+    settings = record.get("settings") or {}
+    router = record.get("router") or {}
+    error = record.get("error") or {}
+    return {
+        "file": repo_path,
+        "line": line,
+        "ts": record.get("ts", ""),
+        "kind": record.get("kind", ""),
+        "session": record.get("session", ""),
+        "turn": record.get("turn", ""),
+        "boot": record.get("boot", ""),
+        "version": record.get("version", ""),
+        "route": router.get("route", ""),
+        "country": settings.get("country") or record.get("country", ""),
+        "language": settings.get("language", ""),
+        "message": record.get("message", ""),
+        "violations": len(record.get("violations") or []),
+        "error": error.get("message", ""),
+    }
+
+
+def index_csv(records, repo_path):
+    """The index slice for one trace file, as CSV text."""
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=INDEX_COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    for line, record in enumerate(records):
+        writer.writerow(index_row(record, repo_path, line))
+    return out.getvalue()
 
 
 def cost_of(model, usage):
@@ -139,6 +189,16 @@ class Logger:
         return day / f"{self.boot}.jsonl"
 
     @property
+    def index_path(self):
+        """The index slice for this process's file, beside it."""
+        return self.path.with_suffix(".csv")
+
+    @property
+    def repo_path(self):
+        """Where this file lands in the dataset, which is what the index names."""
+        return f"logs/{self.path.parent.name}/{self.path.name}"
+
+    @property
     def readable_path(self):
         """The same records, indented, for reading in a browser.
 
@@ -163,6 +223,23 @@ class Logger:
             return self.readable_path
         except Exception as err:
             print(f"[LOGGER] could not write the readable copy: {err}")
+            return None
+
+    def _write_index(self):
+        """Rebuild this file's index slice from the traces it holds.
+
+        Rewritten in full on every flush rather than appended to, for the same
+        reason the readable copy is: the trace file is the only source of
+        truth, so a slice derived from it cannot drift or double up.
+        """
+        try:
+            records = [json.loads(line) for line in
+                       self.path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.index_path.write_text(index_csv(records, self.repo_path),
+                                       encoding="utf-8")
+            return self.index_path
+        except Exception as err:
+            print(f"[LOGGER] could not write the index slice: {err}")
             return None
 
     def record(self, entry):
@@ -200,9 +277,12 @@ class Logger:
             path, self._pending, self._last_flush = self.path, 0, time.time()
         try:
             readable = self._write_readable()
+            index = self._write_index()
             self.sink.send(path)
             if readable:
                 self.sink.send(readable)
+            if index:
+                self.sink.send(index)
         except Exception as err:
             self.failures += 1
             try:
