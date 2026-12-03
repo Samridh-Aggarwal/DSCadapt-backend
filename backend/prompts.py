@@ -372,7 +372,7 @@ Where the user said the measure was, as specifically as the session allows. "Coa
 Where the session does not say: Not stated in the session
 
 ### KEY MESSAGES
-Three or four, each on its own line beginning with a dash. Open each with one short sentence a reader could act on, then one or two sentences of support from the session. The opening sentence is set in bold on the page, so make it carry the point on its own.
+Three or four, each on its own line beginning with a dash. Open each with one short sentence saying what the session found, written as an observation about the measure and never as an instruction to the reader: "Standing water is the main risk", not "Design retrofits to avoid standing water". Then one or two sentences of support from the session. The opening sentence is set in bold on the page, so make it carry the point on its own.
 
 ### PATHWAY: <name>
 One block for each pathway in the list, using its name exactly as given, in the order given. One paragraph of three to five sentences: how the measure acts through this mechanism, under what conditions, and which of the diseases named in the session it bears on.
@@ -390,6 +390,8 @@ Where the session reported none, write no LOCAL blocks."""
 BRIEFING_AUDIT = """You are checking a draft Session Briefing against the session it was written from. The session is the authority and the draft is a document to be corrected against it. Your job is to remove what the session does not support, and nothing else.
 
 Read every claim in the draft and keep it only if the session supports it. A faithful paraphrase of the session is supported: keep its wording exactly as it is. Where the draft states something more strongly than the session did, soften it to match. Where the draft recommends, ranks, or says one risk or measure matters more than another, take that out.
+
+A sentence written as an instruction is a recommendation however it is phrased, and a key message is the place this slips in. "Design retrofits to avoid standing water" tells the reader what to do; rewrite it as what the session found, "Standing water is the main risk", and leave the sentences after it alone.
 
 Add nothing. Not an example, not a figure, not something you know to be true. Leave supported wording alone: no polishing, no reordering, no expanding.
 
