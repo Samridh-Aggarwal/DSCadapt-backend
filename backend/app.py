@@ -276,7 +276,13 @@ def create_app(services=None):
         # The draft matters more than the final text: the difference between
         # them is what the audit removed, which is the only way to tell whether
         # the audit is doing anything.
-        entry = {"kind": "briefing", "turns": result.turns, "audited": result.audited,
+        # The session goes on the record. Without it a briefing cannot be traced
+        # back to the conversation it came from, which is the one thing a person
+        # holding a reference actually has.
+        entry = {"kind": "briefing", "session": req.session_id,
+                 "turns": result.turns, "audited": result.audited,
+                 "settings": {"audience": req.audience, "country": req.country,
+                              "language": req.language, "length": req.length},
                  "country": req.country, "language": req.language,
                  "questions": len([m for m in req.history if m.get("role") == "user"])}
         if services.settings.log_text:
