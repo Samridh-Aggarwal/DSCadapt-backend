@@ -75,7 +75,8 @@ def prompt_fingerprint(text):
 # error — which is why the Hub cannot build one table from them and why a
 # session had to be hunted for by date. These columns are the same for every
 # kind, so the table builds.
-INDEX_COLUMNS = ("file", "line", "ts", "kind", "session", "turn", "boot", "version",
+NOT_APPLICABLE = "-"
+INDEX_COLUMNS = ("file", "line", "ts", "kind", "session", "turn", "version",
                  "route", "country", "language", "message", "violations", "error")
 
 
@@ -89,21 +90,39 @@ def index_row(record, repo_path, line):
     settings = record.get("settings") or {}
     router = record.get("router") or {}
     error = record.get("error") or {}
+
+    def text(value):
+        """Never blank.
+
+        A whole column of blanks is read as a column of numbers, and a review
+        or a briefing has no session, turn, route, language or message. Nine
+        of these files hold nothing but reviews or nothing but briefings, so
+        those columns came out typed as numbers there and as text everywhere
+        else, and the two could not be concatenated.
+        """
+        value = "" if value is None else str(value).strip()
+        return value or NOT_APPLICABLE
+
     return {
         "file": repo_path,
         "line": line,
-        "ts": record.get("ts", ""),
-        "kind": record.get("kind", ""),
-        "session": record.get("session", ""),
-        "turn": record.get("turn", ""),
-        "boot": record.get("boot", ""),
-        "version": record.get("version", ""),
-        "route": router.get("route", ""),
-        "country": settings.get("country") or record.get("country", ""),
-        "language": settings.get("language", ""),
-        "message": record.get("message", ""),
+        "ts": text(record.get("ts")),
+        "kind": text(record.get("kind")),
+        "session": text(record.get("session")),
+        # Turns start at one, so zero reads as "this kind of record has none"
+        # and the column stays a number rather than becoming text.
+        "turn": int(record.get("turn") or 0),
+        # No boot column: the file path already names it, and a boot id is
+        # eight hex characters, so "24003456" reads as an integer and
+        # "5e221392" as scientific notation. One boot per file means the
+        # column cannot be rescued by its neighbours.
+        "version": text(record.get("version")),
+        "route": text(router.get("route")),
+        "country": text(settings.get("country") or record.get("country")),
+        "language": text(settings.get("language")),
+        "message": text(record.get("message")),
         "violations": len(record.get("violations") or []),
-        "error": error.get("message", ""),
+        "error": text(error.get("message")),
     }
 
 
