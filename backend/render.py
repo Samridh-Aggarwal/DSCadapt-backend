@@ -286,18 +286,21 @@ class Briefing:
         to a row that already exists on the page. They are written together in
         one call so the paragraphs can differ from each other.
         """
-        listing = "\n".join(
-            f"- {item['name']} ({item['type']})"
-            + (f", diseases named in the session: {', '.join(item['diseases'])}"
-               if item["diseases"] else "")
-            for item in items) or "- none"
+        listing = "\n\n".join(
+            item["name"]
+            + f"\n    a {item['type']} of this measure"
+            + (f"; the session named these diseases for it: "
+               f"{', '.join(item['diseases'])}" if item["diseases"] else "")
+            for item in items) or "(none)"
         completion = self.chat(
             model=self.model,
             messages=[{"role": "system", "content": prompts.BRIEFING_SYNTHESIS},
                       {"role": "user",
                        "content": f"SESSION:\n\n{session}\n\n---\n\n"
-                                  f"PATHWAYS RETRIEVED, write one block for each:"
-                                  f"\n{listing}"}],
+                                  f"PATHWAYS RETRIEVED. Write one PATHWAY block "
+                                  f"for each, in this order, heading it with the "
+                                  f"name exactly as it appears on its own line "
+                                  f"here:\n\n{listing}"}],
             temperature=0.2, max_tokens=3000)
         return parse_briefing(completion.text)
 
@@ -635,6 +638,11 @@ def transcript_html(history, audience="Policymaker", country="All Europe",
 SECTION_NUMBER = re.compile(r"^\s*(?:\d+(?:\.\d+)*|D\d+\.\d+\s*\u00a7\s*[\d.]*)\s*")
 SECTION_KIND = re.compile(r"^(?:trade[\s-]?off|co[\s-]?benefit)s?\s+of\s+", re.I)
 SECTION_LEAD = re.compile(r"^creating\s+", re.I)
+# A model handed "Ecological disruption (trade-off)" in a list will write it
+# back with the qualifier attached, because that is the name it was shown. No
+# mechanism in the ontology has brackets in it, so dropping them costs nothing
+# and makes the lookup survive a decorated name.
+SECTION_QUALIFIER = re.compile(r"\s*\([^)]*\)\s*$")
 MEASURE_ID = re.compile(r"^\s*(?:pathway\s+summary\s+)?(\d+\.\d+)")
 
 
@@ -642,6 +650,7 @@ def _mechanism_key(text):
     """Flatten a heading to something the ontology can be looked up by."""
     out = (text or "").lower().replace("&", " and ")
     out = SECTION_NUMBER.sub("", out)
+    out = SECTION_QUALIFIER.sub("", out)
     out = SECTION_KIND.sub("", out)
     out = SECTION_LEAD.sub("", out)
     return re.sub(r"[^a-z0-9]", "", out)
@@ -815,9 +824,15 @@ def briefing_html(prose, messages, audience="Policymaker", country="All Europe",
     borrowing one from elsewhere.
     """
     prose = prose or Prose()
+    # Matched on the flattened key rather than the exact name. The model is
+    # given the names and told to reuse them, and it does, but it decorates
+    # them: the first run wrote "Ecological disruption (trade-off)" and every
+    # exact lookup missed, so the page came out with five strips and not one
+    # paragraph under any of them.
+    written = {_mechanism_key(name): body for name, body in prose.pathways.items()}
     items = briefing_items(messages)
     for item in items:
-        item["explanation"] = prose.pathways.get(item["name"], "")
+        item["explanation"] = written.get(_mechanism_key(item["name"]), "")
     measure = briefing_measure(messages)
     now = datetime.now()
     return _env(template_dir).get_template("briefing_v2.html").render(
