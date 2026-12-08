@@ -714,17 +714,32 @@ def briefing_references(messages):
     the briefing cites what the session cited, rather than a second list
     assembled some other way that could disagree with it.
     """
-    seen, rows = [], []
+    kept = []
     for message in messages:
         if message.get("role") != "assistant":
             continue
-        _, items = split_references(message.get("content", ""))
-        for item in items:
-            key = re.sub(r"[^a-z0-9]", "", re.sub(r"<[^>]+>", "", item).lower())
-            if key and key not in seen:
-                seen.append(key)
-                rows.append(item)
-    return rows
+        for item in split_references(message.get("content", ""))[1]:
+            plain = re.sub(r"<[^>]+>", "", item).strip()
+            # "Web sources" arrives as an entry of its own with nothing after
+            # it. A heading is not a reference.
+            if len(plain.split()) < 3 and not re.search(r"\d", plain):
+                continue
+            key = re.sub(r"[^a-z0-9]", "", plain.lower())
+            if not key:
+                continue
+            # The same work is cited at different lengths across turns, once as
+            # a short title and once with the journal, so one key is a prefix
+            # of the other. The fuller wording wins and keeps the place the
+            # first mention held, so the list stays in the order it was cited.
+            for i, (other, _) in enumerate(kept):
+                if key.startswith(other):
+                    kept[i] = (key, item)
+                    break
+                if other.startswith(key):
+                    break
+            else:
+                kept.append((key, item))
+    return [item for _, item in kept]
 
 
 def briefing_measure(messages):
