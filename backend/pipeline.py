@@ -133,6 +133,20 @@ def parse_router(raw, fallback):
                 seen.add("route")
     return result, seen == {"rewritten", "in_scope", "route"}
 
+def web_query(question, country):
+    """The question for the web agent, with the dropdown country as context.
+
+    The router no longer sees the country, so it no longer writes it into the
+    rewrite. Web search is the step that needs it: a question naming no place
+    should be searched for the selected country, and one naming another place
+    should be searched for that place. The agent runs on the larger model,
+    which can weigh that; the router could not.
+    """
+    if not country or country == "All Europe":
+        return question
+    return (f"{question}\n\nThe user's selected country is {country}. If the question "
+            f"names a different place, search for that place instead.")
+
 
 def clean_history(history, limit=None):
     """Strip the markup the frontend added before the model sees it.
@@ -268,8 +282,11 @@ class Pipeline:
         if history:
             lines = [f"{h['role']}: {h['content'][:200]}" for h in history[-4:]]
             context = "RECENT CONVERSATION:\n" + "\n".join(lines) + "\n\n"
-        if country and country != "All Europe":
-            context += f"USER'S SELECTED COUNTRY: {country}\n\n"
+        # The dropdown country is deliberately not shown here. The router judges
+        # scope from the places the message names; a small model given both
+        # read a different dropdown country as a clash and refused real
+        # European questions. The country still reaches web search (see
+        # web_query) and the generation prompt.
 
         started = time.time()
         try:
@@ -313,7 +330,7 @@ class Pipeline:
             if self.web_search:
                 started = time.time()
                 try:
-                    answer.web_text = self.web_search(query) or ""
+                    answer.web_text = self.web_search(web_query(query, country)) or ""
                 except Exception as err:
                     print(f"[WEB] search failed: {err}")
                     answer.web_text = ""
