@@ -116,7 +116,7 @@ def parse_router(raw, fallback):
     result = {"rewritten": fallback, "in_scope": True, "route": "domain"}
     seen = set()
     for line in raw.split("\n"):
-        line = line.strip()
+        line = line.replace("**", "").strip()
         low = line.lower()
         if low.startswith("rewritten:"):
             value = line.split(":", 1)[1].strip()
