@@ -181,7 +181,7 @@ def build_context(hits, references, web_text="", ecdc_block="", publications=Non
     parts = []
 
     if hits:
-        parts.append("EVIDENCE FROM IDALERT PATHWAY DOCUMENTS:\n")
+        parts.append("EVIDENCE FROM THE IDALERT EVIDENCE BASE:\n")
         for hit in hits:
             parts.append(f"--- {hit.chunk.section} ---")
             parts.append(hit.chunk.text + "\n")
